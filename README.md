@@ -1,10 +1,10 @@
 # spex
 
-A meter publishes a reading of 42.5 kWh. A moment later, the API returns 42.5 kWh. Did the test pass?
+A test sends a message. A moment later, the API returns the expected value. Did the test pass?
 
-What bothers me about this example is that yesterday’s test published 42.5 kWh too. I want to know whether the reading I just sent made it through the system and where to start looking if it didn’t.
+Yesterday’s run sent the same value. How do I know which message the API is showing me? And if today’s message never arrived, where do I start looking?
 
-I built spex because I wanted to write the test in the language of the application and still be able to inspect exactly what runs in Kubernetes. It compiles Gherkin features or YAML scenarios into a [KUTTL](https://kuttl.dev/) workspace. You can read the generated files before running a single probe.
+I built spex because I wanted to describe what an application should do without having to write the infrastructure code for every test. I also wanted to see exactly what would run in Kubernetes. spex compiles Gherkin features or YAML scenarios into a [KUTTL](https://kuttl.dev/) workspace. You can inspect the generated files before running a single probe.
 
 ![spex architecture](assets/spex_architecture.png)
 
