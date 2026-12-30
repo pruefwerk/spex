@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -50,7 +51,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) != 1 {
-		return fmt.Errorf("usage: spex-demo-stack <ingest|graphql|project>")
+		return fmt.Errorf("usage: spex-demo-stack <ingest|graphql|project|telemetry>")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -61,8 +62,46 @@ func run(args []string) error {
 		return project(os.Stdin, os.Stdout)
 	case "graphql":
 		return runGraphQL(ctx)
+	case "telemetry":
+		return runTogether(ctx, runIngestor, runGraphQL)
 	default:
 		return fmt.Errorf("unknown mode %q", args[0])
+	}
+}
+
+// Only lifetime is shared. The projection still obtains readings from Kafka.
+func runTogether(parent context.Context, ingest, graphql func(context.Context) error) error {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	exits := make(chan error, 2)
+	start := func(name string, run func(context.Context) error) {
+		err := run(ctx)
+		if err == nil && ctx.Err() == nil {
+			err = errors.New("unexpected exit")
+		}
+		if err != nil {
+			err = fmt.Errorf("%s: %w", name, err)
+		}
+		exits <- err
+	}
+	go start("ingest", ingest)
+	go start("graphql", graphql)
+	first := <-exits
+	cancel()
+	return errors.Join(first, <-exits)
+}
+
+func waitMQTT(ctx context.Context, action string, token mqtt.Token) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(60 * time.Second):
+		return fmt.Errorf("MQTT %s timed out", action)
+	case <-token.Done():
+		if err := token.Error(); err != nil {
+			return fmt.Errorf("MQTT %s: %w", action, err)
+		}
+		return nil
 	}
 }
 
@@ -117,16 +156,12 @@ func runIngestor(ctx context.Context) error {
 	})
 
 	client := mqtt.NewClient(options)
-	if token := client.Connect(); !token.WaitTimeout(60 * time.Second) {
-		return fmt.Errorf("MQTT connect timed out")
-	} else if err := token.Error(); err != nil {
-		return fmt.Errorf("MQTT connect: %w", err)
-	}
 	defer client.Disconnect(250)
-	if token := client.Subscribe(topicFilter, 1, nil); !token.WaitTimeout(60 * time.Second) {
-		return fmt.Errorf("MQTT subscribe timed out")
-	} else if err := token.Error(); err != nil {
-		return fmt.Errorf("MQTT subscribe: %w", err)
+	if err := waitMQTT(ctx, "connect", client.Connect()); err != nil {
+		return err
+	}
+	if err := waitMQTT(ctx, "subscribe", client.Subscribe(topicFilter, 1, nil)); err != nil {
+		return err
 	}
 	log.Printf("ingesting MQTT %s into Redpanda topic %s", topicFilter, kafkaTopic)
 	<-ctx.Done()
@@ -141,6 +176,10 @@ func runGraphQL(ctx context.Context) error {
 	if len(kafkaBrokers) == 0 {
 		return fmt.Errorf("REDPANDA_BROKERS is required")
 	}
+	listener, err := net.Listen("tcp", address)
+	if err != nil {
+		return err
+	}
 	state := &store{readings: map[string]reading{}}
 	go consumeReadings(ctx, state, kafkaBrokers, kafkaTopic)
 
@@ -153,7 +192,7 @@ func runGraphQL(ctx context.Context) error {
 		_ = server.Shutdown(shutdownCtx)
 	}()
 	log.Printf("serving GraphQL on %s", address)
-	err := server.ListenAndServe()
+	err = server.Serve(listener)
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}

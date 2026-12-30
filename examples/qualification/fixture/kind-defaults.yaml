@@ -1,0 +1,41 @@
+apiVersion: spex.binding.v0.1
+kind: TargetBinding
+metadata: {name: kind}
+spec:
+  kubeContext: kind-kind
+  namespace: spex-test
+  probe: {image: "spex-probe:dev", imagePullPolicy: IfNotPresent, serviceAccountName: spex-probe}
+  rbac: {create: true}
+  secrets:
+    mqtt-credentials: {type: kubernetesSecret, name: mqtt-probe-credentials, keys: {username: username, password: password}}
+    keycloak-client: {type: kubernetesSecret, name: keycloak-client-credentials, keys: {clientSecret: client-secret}}
+    postgres-credentials: {type: kubernetesSecret, name: postgres-probe-credentials, keys: {username: username, password: password}}
+    influxdb-credentials: {type: kubernetesSecret, name: influxdb-probe-credentials, keys: {token: token}}
+    rabbitmq-credentials: {type: kubernetesSecret, name: rabbitmq-probe-credentials, keys: {username: username, password: password}}
+  mqtt: {brokerURL: "tcp://mqtt.invalid:1883", clientIdPrefix: spex, credentialsRef: mqtt-credentials}
+  keycloak: {tokenURL: "http://keycloak.invalid/realms/dev/protocol/openid-connect/token", clientID: spex, credentialsRef: keycloak-client, scopes: [openid]}
+  graphql: {endpoint: "http://graphql.invalid/graphql", auth: {type: keycloakClientCredentials, keycloakRef: keycloak}}
+  mongodb: {deployment: selfManaged, uri: "mongodb://mongo.invalid:27017", database: app}
+  postgresql: {uri: "postgresql://postgres.invalid:5432/app", credentialsRef: postgres-credentials}
+  rabbitmq: {uri: "amqp://rabbit.invalid:5672", credentialsRef: rabbitmq-credentials}
+  redpanda:
+    brokers: kafka.invalid:9092
+    topics:
+      normalized-readings: {name: ingestion.normalized-readings, allowOffsetSnapshot: true, allowCompacted: false}
+      normalized-metrics: {name: normalized_metrics, allowOffsetSnapshot: true, allowCompacted: false}
+  bindings:
+    - name: custom.main
+      kind: custom.connection
+      with: {endpoint: "http://echo.invalid"}
+    - name: redis.main
+      kind: redis.connection
+      with: {uri: "redis://redis.invalid:6379/0"}
+    - name: influxdb.main
+      kind: influxdb.connection
+      with: {version: v2, org: dev, endpoint: "http://influx.invalid:8086", credentialsRef: influxdb-credentials}
+    - name: http.main
+      kind: http.endpoint
+      with: {endpoint: "http://temporal.invalid:7243"}
+    - name: http.policy
+      kind: http.endpoint
+      with: {endpoint: "http://opa.invalid:8181"}

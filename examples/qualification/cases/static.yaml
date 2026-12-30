@@ -1,0 +1,27 @@
+apiVersion: spex.scenario.v0.1
+kind: Scenario
+metadata:
+  name: static-data-check
+spec:
+  operations:
+  - id: assert-redpanda-seed
+    type: redpanda.contains
+    redpanda:
+      topicRef: normalized-metrics
+      correlationId: seed-1
+      fromBeginning: true
+      scenarioScoped: false
+      match:
+      - path: $.correlationId
+        equalsString: seed-1
+  - id: assert-mongodb-seed
+    type: mongodb.expect
+    mongodb:
+      collection: readings
+      filter: |
+        {"correlationId":"seed-1"}
+      correlationId: seed-1
+      scenarioScoped: false
+      match:
+      - path: $.correlationId
+        equalsString: seed-1

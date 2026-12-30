@@ -1,0 +1,21 @@
+apiVersion: spex.scenario.v0.1
+kind: Scenario
+metadata:
+  name: postgresql-check
+spec:
+  defaults:
+    timeout: 5s
+    pollInterval: 100ms
+  operations:
+  - id: assert-user-row
+    type: postgresql.expect
+    postgresql:
+      query: select scenario_run_id, id from users where id = $1
+      args:
+      - user-123
+      correlationId: user-123
+      match:
+      - path: $.scenario_run_id
+        equalsString: ${scenarioRunId}
+      - path: $.id
+        equalsString: user-123

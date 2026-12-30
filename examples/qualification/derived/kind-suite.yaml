@@ -1,0 +1,23 @@
+apiVersion: spex.suite.v0.2
+kind: ScenarioSuite
+metadata: {name: kind-control}
+spec:
+  deliveryBudget: 60s
+  policySource: ../purchasing.rego
+  bindingRef: ../fixture/kind-defaults.yaml
+  catalogRefs: [../../../examples/catalogs/telemetry-steps.yaml]
+  bundleRefs:
+    - {name: custom, version: 0.1.0, source: ../../../examples/bundles/custom-echo}
+    - {name: http, version: 0.1.0, source: ../../../bundles/http}
+    - {name: redis, version: 0.1.0, source: builtin:redis}
+  scenarios:
+    - ../../../examples/features/mqtt-ingestion.feature
+    - ../cases/static.yaml
+    - ../../../examples/providers/custom/custom-echo.yaml
+    - ../../../examples/providers/redis/redis-cache-value.yaml
+    - ../cases/postgresql.yaml
+    - ../../../examples/providers/influxdb/influxdb-reading-exists.yaml
+    - ../cases/rabbitmq.yaml
+    - ../cases/temporal.yaml
+    - ../policies/opa.yaml
+  failFast: false
