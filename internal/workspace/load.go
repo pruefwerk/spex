@@ -717,7 +717,9 @@ func LoadScenarioSuite(suitePath string) (ResolvedScenarioSuite, error) {
 	}
 	var providers []Provider
 	for _, bundle := range bundles {
-		providers = append(providers, bundle.Provider)
+		if bundle.SourceType != "builtin" {
+			providers = append(providers, bundle.Provider)
+		}
 		catalogPaths = append(catalogPaths, bundle.CatalogPaths...)
 	}
 	for i, ref := range suite.Spec.CatalogRefs {
@@ -754,8 +756,19 @@ func LoadScenarioSuite(suitePath string) (ResolvedScenarioSuite, error) {
 	}, nil
 }
 
+func (s ResolvedScenarioSuite) PolicyBytes() ([]byte, error) {
+	path, err := resolveSuiteRef(filepath.Dir(s.Path), s.Suite.Spec.PolicySource)
+	if err != nil {
+		return nil, err
+	}
+	return readRegularInputFile(path, maxYAMLInputFileSize)
+}
+
 func validateScenarioSuite(s ScenarioSuite) error {
-	if s.APIVersion != "spex.suite.v0.1" {
+	if s.APIVersion == "spex.suite.v0.1" && (s.Spec.DeliveryBudget != "" || s.Spec.PolicySource != "") {
+		return fmt.Errorf("qualification fields require %s", QualifiedSuite)
+	}
+	if s.APIVersion != "spex.suite.v0.1" && s.APIVersion != QualifiedSuite {
 		return fmt.Errorf("unsupported apiVersion %q", s.APIVersion)
 	}
 	if s.Kind != "ScenarioSuite" {

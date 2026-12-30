@@ -133,6 +133,12 @@ func run() error {
 	if writeErr := writeResult(*resultFile, result); writeErr != nil {
 		return writeErr
 	}
+	// Export only for the explicit evidence path. A response can contain private data.
+	if os.Getenv("SPEX_EVIDENCE_JSONL") == "1" {
+		if e := json.NewEncoder(os.Stdout).Encode(result); e != nil {
+			return e
+		}
+	}
 	return err
 }
 

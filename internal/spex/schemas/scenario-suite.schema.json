@@ -4,9 +4,11 @@
   "title": "spex ScenarioSuite",
   "type": "object",
   "additionalProperties": false,
+  "if": { "properties": { "apiVersion": { "const": "spex.suite.v0.1" } } },
+  "then": { "properties": { "spec": { "properties": { "deliveryBudget": false, "policySource": false } } } },
   "required": ["apiVersion", "kind", "metadata", "spec"],
   "properties": {
-    "apiVersion": { "const": "spex.suite.v0.1" },
+    "apiVersion": { "enum": ["spex.suite.v0.1", "spex.suite.v0.2"] },
     "kind": { "const": "ScenarioSuite" },
     "metadata": { "$ref": "#/$defs/metadata" },
     "spec": {
@@ -14,6 +16,8 @@
       "additionalProperties": false,
       "required": ["bindingRef", "scenarios"],
       "properties": {
+        "deliveryBudget": { "type": "string", "minLength": 1 },
+        "policySource": { "type": "string", "minLength": 1 },
         "bindingRef": { "type": "string", "minLength": 1 },
         "integrationProfileRef": { "type": "string", "minLength": 1 },
         "catalogRefs": {

@@ -50,13 +50,15 @@ func main() {
 
 func run(args []string) error {
 	if len(args) != 1 {
-		return fmt.Errorf("usage: spex-demo-stack <ingest|graphql>")
+		return fmt.Errorf("usage: spex-demo-stack <ingest|graphql|project>")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	switch args[0] {
 	case "ingest":
 		return runIngestor(ctx)
+	case "project":
+		return project(os.Stdin, os.Stdout)
 	case "graphql":
 		return runGraphQL(ctx)
 	default:
@@ -142,43 +144,7 @@ func runGraphQL(ctx context.Context) error {
 	state := &store{readings: map[string]reading{}}
 	go consumeReadings(ctx, state, kafkaBrokers, kafkaTopic)
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("/graphql", func(w http.ResponseWriter, r *http.Request) {
-		if requireAuth && !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
-			http.Error(w, "missing bearer token", http.StatusUnauthorized)
-			return
-		}
-		if r.Method != http.MethodPost {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		var request struct {
-			Variables map[string]any `json:"variables"`
-		}
-		if err := json.Unmarshal(body, &request); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		scenarioRunID := stringVariable(request.Variables, "scenarioRunId")
-		correlationID := stringVariable(request.Variables, "correlationId")
-		deviceID := stringVariable(request.Variables, "deviceId")
-		event, ok := state.find(scenarioRunID, correlationID, deviceID)
-		w.Header().Set("Content-Type", "application/json")
-		if !ok {
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"data": map[string]any{"latestDeviceReading": nil},
-			})
-			return
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"data": map[string]any{"latestDeviceReading": event},
-		})
-	})
+	mux := projectionHandler(state, requireAuth)
 	server := &http.Server{Addr: address, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
@@ -280,4 +246,45 @@ func splitCSV(value string) []string {
 		}
 	}
 	return out
+}
+
+func projectionHandler(state *store, requireAuth bool) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/graphql", func(w http.ResponseWriter, r *http.Request) {
+		if requireAuth && !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+			http.Error(w, "missing bearer token", http.StatusUnauthorized)
+			return
+		}
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		var request struct {
+			Variables map[string]any `json:"variables"`
+		}
+		if err := json.Unmarshal(body, &request); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		scenarioRunID := stringVariable(request.Variables, "scenarioRunId")
+		correlationID := stringVariable(request.Variables, "correlationId")
+		deviceID := stringVariable(request.Variables, "deviceId")
+		event, ok := state.find(scenarioRunID, correlationID, deviceID)
+		w.Header().Set("Content-Type", "application/json")
+		if !ok {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{"latestDeviceReading": nil},
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": map[string]any{"latestDeviceReading": event},
+		})
+	})
+	return mux
 }

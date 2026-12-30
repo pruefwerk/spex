@@ -24,6 +24,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/pruefwerk/spex/internal/evidence"
 	"github.com/pruefwerk/spex/internal/workspace"
 	"gopkg.in/yaml.v3"
 )
@@ -152,6 +153,7 @@ Commands:
   scenario  build, validate, explain, or run a canonical TOML scenario (preview)
   runtime   execute a configured runtime host provided by Spex
   catalog   list, explain, check, or document reusable catalogs
+  evidence  collect or verify obligations from suite compile (spex.suite.v0.2)
   bundle    list, explain, lock, verify, or vendor resolved integration bundles
   schema    list or print embedded JSON Schemas
   doctor    run host and suite preflight checks
@@ -1766,6 +1768,7 @@ Examples:
 }
 
 type suiteFlags struct {
+	fixtureInputs             string
 	hostManaged               bool
 	ctx                       context.Context
 	beforeScenarioHook        string
@@ -1809,6 +1812,9 @@ func parseSuiteFlags(command string, args []string) (suiteFlags, error) {
 	fs := flag.NewFlagSet("suite "+command, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var flags suiteFlags
+	if command == "compile" {
+		fs.StringVar(&flags.fixtureInputs, "fixture-inputs", "", "independent seed JSON for the disposable Kind provider")
+	}
 	fs.StringVar(&flags.suitePath, "suite", "", "scenario suite YAML path")
 	fs.StringVar(&flags.outPath, "out", "", "output workspace root")
 	fs.StringVar(&flags.runID, "run-id", "", "fixed run ID prefix for deterministic output")
@@ -1948,6 +1954,19 @@ func runSuiteValidate(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if resolved.Suite.APIVersion == workspace.QualifiedSuite {
+		if err := requireSuiteHost(resolved, flags); err != nil {
+			return err
+		}
+		dir, err := os.MkdirTemp("", "spex-validate-*")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(dir)
+		if _, err := generateSuiteWorkspaces(dir, resolved, inputs, io.Discard); err != nil {
+			return err
+		}
+	}
 	fmt.Fprintf(stdout, "suite validation passed: %d scenario(s)\n", len(inputs))
 	return nil
 }
@@ -1971,6 +1990,38 @@ func runSuiteCompile(args []string, stdout io.Writer) error {
 	outRoot := suiteOutputRoot(resolved, flags)
 	if err := validateOutputDir(outRoot); err != nil {
 		return err
+	}
+	if resolved.Suite.APIVersion == workspace.QualifiedSuite {
+		// Never publish a partial set of obligations if a later scenario is invalid.
+		parent := filepath.Dir(filepath.Clean(outRoot))
+		if err := os.MkdirAll(parent, 0755); err != nil {
+			return err
+		}
+		stage, err := os.MkdirTemp(parent, ".spex-stage-*")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(stage)
+		dirs, err := generateSuiteWorkspaces(stage, resolved, inputs, io.Discard)
+		if err != nil {
+			return err
+		}
+		if flags.fixtureInputs != "" {
+			if err = evidence.CompileFixtures(stage, dirs, flags.fixtureInputs); err != nil {
+				return fmt.Errorf("fixture planning: %w", err)
+			}
+		}
+		if err = os.RemoveAll(outRoot); err != nil {
+			return err
+		}
+		if err = os.Rename(stage, filepath.Clean(outRoot)); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "qualified suite written: %s (%d plans)\n", outRoot, len(inputs))
+		return nil
+	}
+	if flags.fixtureInputs != "" {
+		return fmt.Errorf("fixture planning requires a qualified suite")
 	}
 	if err := os.RemoveAll(outRoot); err != nil {
 		return err
@@ -2006,6 +2057,9 @@ func runSuiteRun(args []string, stdout, stderr io.Writer) error {
 func runResolvedSuite(resolved workspace.ResolvedScenarioSuite, inputs []workspace.Inputs, flags suiteFlags, stdout, stderr io.Writer) error {
 	if err := requireSuiteHost(resolved, flags); err != nil {
 		return err
+	}
+	if resolved.Suite.APIVersion == workspace.QualifiedSuite {
+		return fmt.Errorf("qualified suites require suite compile and evidence collect")
 	}
 	if err := suiteContext(flags).Err(); err != nil {
 		return err
@@ -2932,6 +2986,10 @@ func applySuiteOverrides(inputs *workspace.Inputs, flags suiteFlags, ordinal int
 
 func generateSuiteWorkspaces(outRoot string, resolved workspace.ResolvedScenarioSuite, inputs []workspace.Inputs, stdout io.Writer) ([]string, error) {
 	var workspaces []string
+	facts, err := evidence.Prepare(resolved)
+	if err != nil {
+		return nil, err
+	}
 	used := map[string]struct{}{}
 	for i, input := range inputs {
 		name := workspace.DNSLabel(input.ScenarioName)
@@ -2943,8 +3001,18 @@ func generateSuiteWorkspaces(outRoot string, resolved workspace.ResolvedScenario
 		}
 		used[name] = struct{}{}
 		workspacePath := filepath.Join(outRoot, name)
+		if resolved.Suite.APIVersion == workspace.QualifiedSuite {
+			if err := evidence.Strengthen(input); err != nil {
+				return nil, fmt.Errorf("%s: %w", name, err)
+			}
+		}
 		if err := workspace.Generate(workspacePath, input); err != nil {
 			return nil, fmt.Errorf("%s:%s: %w", input.ScenarioPath, input.ScenarioName, err)
+		}
+		if resolved.Suite.APIVersion == workspace.QualifiedSuite {
+			if err := facts.Compile(workspacePath); err != nil {
+				return nil, fmt.Errorf("%s: %w", name, err)
+			}
 		}
 		fmt.Fprintf(stdout, "workspace written: %s\n", workspacePath)
 		workspaces = append(workspaces, workspacePath)
@@ -4848,6 +4916,11 @@ func runWorkspaceContext(ctx context.Context, args []string, stdout, stderr io.W
 	}
 	if *workspacePath == "" {
 		return fmt.Errorf("run requires --workspace")
+	}
+	for _, f := range []string{"qualification.json", "obligations.json"} {
+		if _, err := os.Lstat(filepath.Join(*workspacePath, f)); !os.IsNotExist(err) {
+			return fmt.Errorf("qualified workspace requires evidence collect")
+		}
 	}
 	startedAt := time.Now().UTC()
 	stepMap, stepMapErr := loadStepMap(*workspacePath)
