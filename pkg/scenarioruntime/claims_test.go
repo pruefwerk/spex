@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/pruefwerk/spex/pkg/resourceclaims"
@@ -19,6 +20,7 @@ type claimedRuntime struct {
 	plan             *claimedPlan
 	coordinator      *resourceclaims.Coordinator
 	observedHoldings int
+	executed         bool
 }
 
 func (r *claimedRuntime) Resolve(context.Context, ResolveRequest) (PreparedRuntime, error) {
@@ -28,6 +30,7 @@ func (r *claimedRuntime) Resolve(context.Context, ResolveRequest) (PreparedRunti
 
 func (r *claimedRuntime) Plan(context.Context) (ExecutionPlan, error) { return r.plan, nil }
 func (r *claimedRuntime) Execute(ctx context.Context, plan ExecutionPlan, sink ArtifactSink) (ExecutionResult, error) {
+	r.executed = true
 	holdings, err := r.coordinator.Inspect(ctx)
 	if err != nil {
 		return ExecutionResult{}, err
@@ -102,24 +105,67 @@ func TestDeclaredClaimsRequireCoordinatorDuringPreparation(t *testing.T) {
 }
 
 func TestCancelledWaitDoesNotExecuteRuntime(t *testing.T) {
-	r, runtime, c := claimedFixture(t, ExecutionResult{})
-	active, _, err := c.Acquire(context.Background(), runtime.plan.claims)
-	if err != nil {
-		t.Fatal(err)
+	synctest.Test(t, func(t *testing.T) {
+		r, runtime, c := claimedFixture(t, ExecutionResult{})
+		active, _, err := c.Acquire(context.Background(), runtime.plan.claims)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer active.Finish(context.Background(), true)
+		p, err := r.Prepare(context.Background(), request())
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Expire between polls, after a confirmed conflict. Cancellation
+		// inside a store transaction can instead leave the outcome unknown.
+		c.PollInterval = 3 * time.Millisecond
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+		defer cancel()
+		result, err := p.Execute(ctx, nil)
+		if !errors.Is(err, context.DeadlineExceeded) || result.Outcome != Cancelled ||
+			result.ResourceClaims == nil || result.ResourceClaims.Status != "not_acquired" || result.ResourceClaims.WaitMilliseconds != 10 {
+			t.Fatal(result, result.ResourceClaims, err)
+		}
+		if runtime.executed || runtime.observedHoldings != 0 {
+			t.Fatal("runtime executed while waiting")
+		}
+	})
+}
+
+// The store commits, but the caller loses the acknowledgement to cancellation.
+type lostClaimReply struct {
+	resourceclaims.Store
+	cancel context.CancelFunc
+}
+
+func (s lostClaimReply) Transaction(ctx context.Context, apply func(*resourceclaims.State) error) error {
+	if err := s.Store.Transaction(ctx, apply); err != nil {
+		return err
 	}
-	defer active.Finish(context.Background(), true)
+	s.cancel()
+	return ctx.Err()
+}
+
+func TestCancellationAfterClaimCommitRetainsUncertainOwner(t *testing.T) {
+	r, runtime, c := claimedFixture(t, ExecutionResult{})
 	p, err := r.Prepare(context.Background(), request())
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	store := c.Store
+	c.Store = lostClaimReply{store, cancel}
 	result, err := p.Execute(ctx, nil)
-	if !errors.Is(err, context.DeadlineExceeded) || result.Outcome != Cancelled || result.ResourceClaims.Status != "not_acquired" {
-		t.Fatal(result, err)
+	c.Store = store
+	report := result.ResourceClaims
+	if !errors.Is(err, context.Canceled) || result.Outcome != Cancelled || result.Cleanup != "not_run" ||
+		runtime.executed || report == nil || report.Status != "unknown" || report.Owner == "" {
+		t.Fatal(result, report, err)
 	}
-	if runtime.observedHoldings != 0 {
-		t.Fatal("runtime executed while waiting")
+	holdings, err := c.Inspect(context.Background())
+	if err != nil || len(holdings) != 1 || holdings[0].Owner != report.Owner {
+		t.Fatal("uncertain claim lost its owner", holdings, err)
 	}
 }
 

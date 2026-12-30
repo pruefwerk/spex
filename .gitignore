@@ -15,3 +15,6 @@ docs/naming.md
 docs/publishing.md
 docs/release-process.md
 docs/adr
+
+# The native evidence package is source, not a run directory.
+!/internal/evidence/

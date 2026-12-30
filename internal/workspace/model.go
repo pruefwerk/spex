@@ -321,7 +321,11 @@ type ScenarioSuite struct {
 	Spec       ScenarioSuiteSpec `yaml:"spec"`
 }
 
+const QualifiedSuite = "spex.suite.v0.2"
+
 type ScenarioSuiteSpec struct {
+	DeliveryBudget        string         `yaml:"deliveryBudget,omitempty"`
+	PolicySource          string         `yaml:"policySource,omitempty"`
 	BindingRef            string         `yaml:"bindingRef"`
 	IntegrationProfileRef string         `yaml:"integrationProfileRef"`
 	CatalogRefs           []string       `yaml:"catalogRefs"`

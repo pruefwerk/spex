@@ -1,0 +1,20 @@
+apiVersion: spex.scenario.v0.1
+kind: Scenario
+metadata:
+  name: completed-run
+spec:
+  defaults:
+    timeout: 30s
+    pollInterval: 1s
+  operations:
+  - id: verify-exact-run
+    type: http.requestJson
+    with:
+      bindingRef: http.main
+      method: GET
+      path: /api/v1/namespaces/default/workflows/readings-42?execution.runId=00000000-0000-0000-0000-000000000000
+      expectedStatus: 200
+      expectedFields:
+        /workflowExecutionInfo/execution/workflowId: readings-42
+        /workflowExecutionInfo/execution/runId: 00000000-0000-0000-0000-000000000000
+        /workflowExecutionInfo/status: WORKFLOW_EXECUTION_STATUS_COMPLETED

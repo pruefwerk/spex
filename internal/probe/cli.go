@@ -15,6 +15,26 @@ func Run(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("usage: spex-probe <graphql|hawkbit|influxdb|keycloak|mongodb|mqtt|postgresql|rabbitmq|redis|redpanda|udp> <subcommand>")
 	}
 	switch args[0] + " " + args[1] {
+	case "match document":
+		if len(args) != 4 {
+			return fmt.Errorf("match document requires matcher and document files")
+		}
+		matchers, err := loadMatchers(args[2])
+		if err != nil {
+			return err
+		}
+		if len(matchers) == 0 {
+			return fmt.Errorf("empty matcher list")
+		}
+		doc, err := loadJSON(args[3])
+		if err != nil {
+			return err
+		}
+		result := map[string]any{"match": true}
+		if err := EvaluateMatchers(matchers, doc); err != nil {
+			result = map[string]any{"match": false, "detail": err.Error()}
+		}
+		return json.NewEncoder(stdout).Encode(result)
 	case "graphql expect":
 		return runGraphQLExpect(args[2:], stdout)
 	case "graphql run":

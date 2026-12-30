@@ -1,0 +1,32 @@
+apiVersion: spex.scenario.v0.1
+kind: Scenario
+metadata:
+  name: purchasing-limits
+spec:
+  defaults:
+    timeout: 30s
+    pollInterval: 1s
+  operations:
+  - id: permitted-at-limit
+    type: http.requestJson
+    with:
+      bindingRef: http.policy
+      method: POST
+      path: /v1/data/purchasing/allow
+      body: '{"input":{"goods":24000,"delivery":1000}}'
+      retryWrites: false
+      expectedStatus: 200
+      expectedFields:
+        /result: true
+  - id: refused-above-limit
+    type: http.requestJson
+    with:
+      bindingRef: http.policy
+      method: POST
+      path: /v1/data/purchasing/allow
+      body: '{"input":{"goods":24000,"delivery":2000}}'
+      retryWrites: false
+      expectedStatus: 200
+      expectedFields:
+        /result: false
+    after: permitted-at-limit

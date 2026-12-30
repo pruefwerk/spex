@@ -75,7 +75,7 @@ func NormalizeLegacyOperations(in Inputs) []GenericOperation {
 				generic.With["query"] = op.Postgres.Query
 				generic.With["args"] = op.Postgres.Args
 				generic.With["correlationId"] = op.Postgres.CorrelationID
-				generic.With["match"] = op.Postgres.Match
+				generic.With["match"] = decodeJSONArray(renderMatchersJSON(op.Postgres.Match, in.RunID, op.Postgres.CorrelationID, resolvedParameters(in)))
 			}
 		case "rabbitmq.publish", "rabbitmq.expect":
 			if op.RabbitMQ != nil {

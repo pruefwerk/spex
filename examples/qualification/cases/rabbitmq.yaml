@@ -1,0 +1,31 @@
+apiVersion: spex.scenario.v0.1
+kind: Scenario
+metadata:
+  name: rabbitmq-check
+spec:
+  payloadTemplates:
+    reading:
+      contentType: application/json
+      body: '{"scenarioRunId":"${scenarioRunId}","correlationId":"${correlationId}"}'
+  defaults:
+    timeout: 5s
+    pollInterval: 100ms
+  operations:
+  - id: publish-reading
+    type: rabbitmq.publish
+    rabbitmq:
+      exchange: events
+      routingKey: readings.${scenarioRunId}
+      payloadTemplateRef: reading
+      correlationId: reading-1
+  - id: assert-reading
+    type: rabbitmq.expect
+    after: publish-reading
+    rabbitmq:
+      queue: readings-${scenarioRunId}
+      correlationId: reading-1
+      match:
+      - path: $.scenarioRunId
+        equalsString: ${scenarioRunId}
+      - path: $.correlationId
+        equalsString: reading-1

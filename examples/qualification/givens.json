@@ -1,0 +1,7 @@
+{
+  "cacheValue": "active",
+  "user": "user-123",
+  "retainedId": "seed-1",
+  "workflow": "readings-42",
+  "series": {"bucket": "telemetry", "measurement": "device_readings", "id": "reading-1", "value": 42.5}
+}

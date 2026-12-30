@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -33,25 +34,30 @@ func TestSharedReadersAndIndependentResourcesOverlap(t *testing.T) {
 }
 
 func TestExclusiveWaitsAndCancellationAcquiresNoSubset(t *testing.T) {
-	c := coordinator()
-	active := acquire(t, c, Claim{"aws/a", Exclusive})
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-	defer cancel()
-	session, report, err := c.Acquire(ctx, []Claim{{"aws/b", Exclusive}, {"aws/a", Shared}})
-	if session != nil || !errors.Is(err, context.DeadlineExceeded) || report.Status != "not_acquired" {
-		t.Fatal(session, report, err)
-	}
-	holdings, _ := c.Inspect(context.Background())
-	if len(holdings) != 1 {
-		t.Fatal("partial acquisition", holdings)
-	}
-	independent := acquire(t, c, Claim{"aws/b", Exclusive})
-	if err := active.Finish(context.Background(), true); err != nil {
-		t.Fatal(err)
-	}
-	if err := independent.Finish(context.Background(), true); err != nil {
-		t.Fatal(err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		c := coordinator()
+		active := acquire(t, c, Claim{"aws/a", Exclusive})
+		// Expire between polls, after a confirmed conflict. Cancellation
+		// inside a store transaction can instead leave the outcome unknown.
+		c.PollInterval = 3 * time.Millisecond
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		defer cancel()
+		session, report, err := c.Acquire(ctx, []Claim{{"aws/b", Exclusive}, {"aws/a", Shared}})
+		if session != nil || !errors.Is(err, context.DeadlineExceeded) || report.Status != "not_acquired" || report.WaitMilliseconds != 20 {
+			t.Fatal(session, report, err)
+		}
+		holdings, _ := c.Inspect(context.Background())
+		if len(holdings) != 1 {
+			t.Fatal("partial acquisition", holdings)
+		}
+		independent := acquire(t, c, Claim{"aws/b", Exclusive})
+		if err := active.Finish(context.Background(), true); err != nil {
+			t.Fatal(err)
+		}
+		if err := independent.Finish(context.Background(), true); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 func TestWaitingWriterContinuesAfterReaderReleases(t *testing.T) {

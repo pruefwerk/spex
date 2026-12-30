@@ -43,7 +43,9 @@ func LoadBundleProvidersAndCatalogPaths(baseDir string, refs []BundleRef) ([]Pro
 	var providers []Provider
 	var catalogPaths []string
 	for _, bundle := range bundles {
-		providers = append(providers, bundle.Provider)
+		if bundle.SourceType != "builtin" {
+			providers = append(providers, bundle.Provider)
+		}
 		catalogPaths = append(catalogPaths, bundle.CatalogPaths...)
 	}
 	return providers, catalogPaths, nil
