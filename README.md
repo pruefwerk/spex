@@ -160,6 +160,14 @@ spex suite compile --suite suite.yaml
 
 The [scenario repository guide](docs/scenario-repository-guide.md) covers shared catalogs, external references and the division of work between test authors and platform teams. Keep generated workspaces, credentials and run artifacts out of version control.
 
+## Qualify an isolated Kind deployment
+
+The [qualification example](examples/qualification/README.md) opts in to
+`spex.suite.v0.2`. It compiles mandatory checks for nine scenarios, runs the
+original probe Jobs and replays each receipt before releasing its Kubernetes
+objects. The example includes a cluster-free plan and a separate local check.
+Only the live path qualifies a deployment.
+
 ## Further reading
 
 | Task | Documentation |
